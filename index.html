@@ -32,7 +32,17 @@ const auth=firebase.auth(),db=firebase.firestore(),maker=firebase.initializeApp(
 maker.setPersistence('none');
 const BOSS='admin@alfaleh.app',mail=u=>u.trim().toLowerCase()+'@alfaleh.app';
 const P={sched:'رؤية كل الجداول وإضافة حصص',approve:'اعتماد ملاحظات البرامج',alerts:'إرسال التنبيهات',leave:'الموافقة على الغياب'};
-let me=null,tab=0,staff=[];
+let me=null,tab=0,staff=[],types=[],kidList=[];
+const tbox=(id,sel)=>`<p><b>أنواع الجلسات:</b></p>`+(types.map((t,i)=>`<label style="display:block"><input type="checkbox" style="width:auto" id="${id}t${i}" ${sel.includes(t)?'checked':''}> ${esc(t)}</label>`).join('')||'<small>أضف أنواع الجلسات أولاً.</small>');
+const tpick=id=>types.filter((t,i)=>$(id+'t'+i).checked);
+function fillTypes(){const u=staff.find(x=>x.id==val('sp'));$('stype').innerHTML=types.filter(t=>u?.types?.includes(t)).map(t=>`<option>${esc(t)}</option>`).join('')||'<option value="">حدد أنواع جلسات هذا الأخصائي أولاً</option>'}
+const saveTypes=l=>col('users').doc('_types').set({list:l});
+function addType(){const t=val('tn');if(t)run(()=>saveTypes([...new Set([...types,t])]),'تمت إضافة النوع.')}
+function delType(i){if(confirm('حذف نوع الجلسة '+types[i]+'؟'))run(()=>saveTypes(types.filter((x,j)=>j!=i)),'تم الحذف.')}
+function addKids(){const n=[...new Set(val('kn').split('\n').map(x=>x.trim().replace(/\//g,'-')).filter(x=>x&&!kidList.includes(x)))];
+ if(!n.length)return say('اكتب اسم طفل جديد.');
+ run(async()=>{const b=db.batch();n.forEach(k=>b.set(col('kids').doc(k),{sps:[]}));await b.commit()},'تمت إضافة '+n.length+' طفل.')}
+function delKid(i){if(confirm('حذف '+kidList[i]+' من القائمة؟'))run(()=>col('kids').doc(kidList[i]).delete(),'تم الحذف.')}
 const $=id=>document.getElementById(id),val=id=>$(id).value.trim();
 const esc=t=>String(t).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const say=t=>$('msg').textContent=t;
@@ -56,9 +66,9 @@ auth.onAuthStateChanged(async a=>{me=null;tab=0;say('');
  draw().catch(e=>say('خطأ: '+e.code))});
 function addU(){if(!need('nn','nu','np'))return;const u=val('nu').toLowerCase();
  if(!/^[a-z0-9._-]+$/.test(u)||u=='admin')return say('اسم المستخدم بحروف إنجليزية وأرقام فقط، وغير admin.');
- run(async()=>{const r=await maker.createUserWithEmailAndPassword(mail(u),val('np'));await col('users').doc(r.user.uid).set({n:val('nn'),user:u,p:picked('new'),off:false});await maker.signOut()},'تمت الإضافة.')}
-function addS(){if(!need('sp','kid','when'))return;const k=val('kid').replace(/\//g,'-'),sp=val('sp'),spn=staff.find(u=>u.id==sp).n;
- run(async()=>{await col('kids').doc(k).set({sps:firebase.firestore.FieldValue.arrayUnion(sp)},{merge:true});await col('sessions').add({sp,spn,kid:k,when:val('when'),note:''})},'تمت إضافة الحصة.')}
+ run(async()=>{const r=await maker.createUserWithEmailAndPassword(mail(u),val('np'));await col('users').doc(r.user.uid).set({n:val('nn'),user:u,p:picked('new'),types:tpick('new'),off:false});await maker.signOut()},'تمت الإضافة.')}
+function addS(){if(!need('sp','stype','kid','when'))return;const k=val('kid'),type=val('stype'),sp=val('sp'),spn=staff.find(u=>u.id==sp).n;
+ run(async()=>{await col('kids').doc(k).set({sps:firebase.firestore.FieldValue.arrayUnion(sp)},{merge:true});await col('sessions').add({sp,spn,type,kid:k,when:val('when'),note:''})},'تمت إضافة الحصة.')}
 function addK(){if(need('kid','txt'))run(()=>col('notes').add({kid:val('kid'),type:val('type'),txt:val('txt'),by:me.id,byn:me.n,ok:can('approve'),date:today()}),'تم الإرسال.')}
 function addA(){if(need('txt'))run(()=>col('alerts').add({to:val('to'),txt:val('txt'),date:today()}),'تم إرسال التنبيه.')}
 function addL(){if(!need('day','why'))return;const day=val('day'),why=val('why');
@@ -75,15 +85,16 @@ function changeP(){const p=val('mp');if(p.length<8)return say('كلمة المر
 async function draw(){
  if(!me){$('top').innerHTML=$('tabs').innerHTML='';$('view').innerHTML=card(`<b>تسجيل الدخول</b>${input('lu','اسم المستخدم')}${input('lp','كلمة المرور','password')}${btn('دخول','login()')}`);return}
  $('top').innerHTML=`<p>أهلاً ${esc(me.n)} <button onclick="auth.signOut()">خروج</button></p>`;
- const T=['الجدول','برامج الأطفال','التنبيهات','الغياب','حسابي'];if(me.boss)T.push('الموظفين');
- $('tabs').innerHTML=T.map((t,i)=>`<button class="${i==tab?'p':''}" onclick="tab=${i};say('');draw()">${t}</button>`).join('');
+ const T=['الجدول','برامج الأطفال','التنبيهات','الغياب','حسابي'].map((x,i)=>[i,x]);if(can('sched'))T.push([6,'الأطفال']);if(me.boss)T.push([5,'الموظفين وأنواع الجلسات']);
+ $('tabs').innerHTML=T.map(([i,t])=>`<button class="${i==tab?'p':''}" onclick="tab=${i};say('');draw()">${t}</button>`).join('');
  const t=tab,all=can('sched');let h='';
- if(me.boss||all||can('alerts'))staff=await list(col('users'));
+ if(me.boss||all||can('alerts')){const raw=await list(col('users'));types=raw.find(u=>u.id=='_types')?.list||[];staff=raw.filter(u=>u.id!='_types')}
+ if(all)kidList=(await list(col('kids'))).map(k=>k.id).sort((a,b)=>a.localeCompare(b,'ar'));
  if(t==0){
   const s=(await list(all?col('sessions'):col('sessions').where('sp','==',me.id))).sort((a,b)=>a.when.localeCompare(b.when));
-  if(all)h+=card(`<b>إضافة حصة</b><select id="sp">${opts()}</select>${input('kid','اسم الطفل')}<label>يوم ووقت البداية (مدتها ساعة)${input('when','','datetime-local')}</label>${btn('إضافة الحصة','addS()')}`);
-  const rows=s.map(x=>`<tr><td>${esc(x.when.slice(0,10))}<br>${rng(x.when)}</td><td>${esc(x.kid)}</td><td>${esc(x.spn)}</td><td>${x.sp==me.id?`<textarea id="n${x.id}">${esc(x.note)}</textarea>${btn('حفظ',`upd('sessions','${x.id}',{note:val('n${x.id}')})`)}`:esc(x.note)}${all?delBtn('sessions',x.id):''}</td></tr>`).join('');
-  h+=rows?`<div class="t"><table><tr><th>الموعد</th><th>الطفل</th><th>الأخصائي</th><th>ملاحظة الحصة</th></tr>${rows}</table></div>`:card('لا توجد حصص.');
+  if(all)h+=card(`<b>إضافة حصة</b><label>الأخصائي<select id="sp" onchange="fillTypes()">${opts()}</select></label><label>نوع الجلسة<select id="stype"></select></label><label>الطفل<select id="kid">${kidList.map(k=>`<option>${esc(k)}</option>`).join('')}</select></label><label>يوم ووقت البداية (مدتها ساعة)${input('when','','datetime-local')}</label>${btn('إضافة الحصة','addS()')}`);
+  const rows=s.map(x=>`<tr><td>${esc(x.when.slice(0,10))}<br>${rng(x.when)}</td><td>${esc(x.kid)}</td><td>${esc(x.type||'')}</td><td>${esc(x.spn)}</td><td>${x.sp==me.id?`<textarea id="n${x.id}">${esc(x.note)}</textarea>${btn('حفظ',`upd('sessions','${x.id}',{note:val('n${x.id}')})`)}`:esc(x.note)}${all?delBtn('sessions',x.id):''}</td></tr>`).join('');
+  h+=rows?`<div class="t"><table><tr><th>الموعد</th><th>الطفل</th><th>نوع الجلسة</th><th>الأخصائي</th><th>ملاحظة الحصة</th></tr>${rows}</table></div>`:card('لا توجد حصص.');
  }
  if(t==1){
   const ap=can('approve'),kids=(await list(all||ap?col('kids'):col('kids').where('sps','array-contains',me.id))).map(k=>k.id);
@@ -105,7 +116,8 @@ async function draw(){
   h+=l.sort((a,b)=>b.day.localeCompare(a.day)).map(x=>card(`<b>${esc(x.byn)}</b>: ${esc(x.day)}\nالسبب: ${esc(x.why)}\nالحالة: ${['قيد المراجعة','تمت الموافقة','مرفوض'][x.st]}${lv&&x.by!=me.id&&!x.st?'\n'+btn('موافقة',`upd('leave','${x.id}',{st:1})`)+btn('رفض',`upd('leave','${x.id}',{st:2})`):''}`)).join('')||card('لا توجد طلبات.');
  }
  if(t==4)h=card(`<b>تغيير كلمة المرور</b>${input('mp','كلمة المرور الجديدة','password')}${btn('تغيير','changeP()')}`);
- if(t==5&&me.boss)h=card(`<b>إضافة موظف</b>${input('nn','اسم الموظف')}${input('nu','اسم المستخدم (إنجليزي)')}${input('np','كلمة المرور (8 على الأقل)','password')}${boxes('new',[])}${btn('إضافة','addU()')}`)+staff.map(u=>card(`<b>${esc(u.n)}</b> (${esc(u.user)})${u.off?' موقوف':''}${boxes(u.id,u.p)}${btn('حفظ الصلاحيات',`upd('users','${u.id}',{p:picked('${u.id}')})`)}<button onclick="upd('users','${u.id}',{off:${!u.off}})">${u.off?'تفعيل':'إيقاف'}</button>`)).join('');
- if(t==tab&&me)$('view').innerHTML=h;
+ if(t==6&&all)h=card(`<b>إضافة أطفال</b><textarea id="kn" rows="4" placeholder="اسم كل طفل في سطر"></textarea>${btn('إضافة','addKids()')}`)+card(`<b>أطفال المركز (${kidList.length})</b>`+kidList.map((k,i)=>`<p>${esc(k)} <button onclick="delKid(${i})">حذف</button></p>`).join(''));
+ if(t==5&&me.boss)h=card(`<b>أنواع الجلسات</b>${input('tn','مثلاً: تخاطب')}${btn('إضافة النوع','addType()')}`+types.map((x,i)=>`<p>${esc(x)} <button onclick="delType(${i})">حذف</button></p>`).join(''))+card(`<b>إضافة موظف</b>${input('nn','اسم الموظف')}${input('nu','اسم المستخدم (إنجليزي)')}${input('np','كلمة المرور (8 على الأقل)','password')}${boxes('new',[])}${tbox('new',[])}${btn('إضافة','addU()')}`)+staff.map(u=>card(`<b>${esc(u.n)}</b> (${esc(u.user)})${u.off?' موقوف':''}${boxes(u.id,u.p)}${tbox(u.id,u.types||[])}${btn('حفظ',`upd('users','${u.id}',{p:picked('${u.id}'),types:tpick('${u.id}')})`)}<button onclick="upd('users','${u.id}',{off:${!u.off}})">${u.off?'تفعيل':'إيقاف'}</button>`)).join('');
+ if(t==tab&&me){$('view').innerHTML=h;if($('stype'))fillTypes()}
 }
 </script></body></html>
