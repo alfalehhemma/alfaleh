@@ -31,11 +31,28 @@ firebase.initializeApp(cfg);
 const auth=firebase.auth(),db=firebase.firestore(),maker=firebase.initializeApp(cfg,'maker').auth();
 maker.setPersistence('none');
 const BOSS='admin@alfaleh.app',mail=u=>u.trim().toLowerCase()+'@alfaleh.app';
-const P={sched:'رؤية كل الجداول وإضافة حصص',approve:'اعتماد ملاحظات البرامج',alerts:'إرسال التنبيهات',leave:'الموافقة على الغياب',files:'تسجيل الأطفال ورؤية استماراتهم'};
+const P={sched:'رؤية كل الجداول وإضافة حصص',approve:'إدارة برامج الأطفال واعتماد الإنجازات والملاحظات',alerts:'إرسال التنبيهات',leave:'الموافقة على الغياب',files:'تسجيل الأطفال ورؤية استماراتهم'};
 let cur='';
 const F=['اسم الأب','اسم الأم','تاريخ الميلاد','النوع','تليفون الأب','تليفون الأم','العنوان','وظيفة الأب','وظيفة الأم','جهة التحويل','التشخيص','نتائج الاختبارات ودرجة الذكاء','الشكوى الأساسية','تاريخ الحمل والولادة','التطور (الجلوس والمشي وأول كلمة)','الأمراض والتشنجات والأدوية','السمع والنظر','جلسات أو حضانة أو مدرسة سابقة','حالات مشابهة في العائلة وصلة القرابة بين الأبوين','ملاحظات أخرى'];
 const form=v=>F.map((l,i)=>`<label>${l}${i==2?`<input id="f${i}" type="date" value="${esc(v[l]||'')}">`:`<textarea id="f${i}" rows="1">${esc(v[l]||'')}</textarea>`}</label>`).join('');
 const read=()=>Object.fromEntries(F.map((l,i)=>[l,val('f'+i)]));
+let secs=[],items=[],edit='',notice=null;
+const day=d=>new Date(d+'T12:00').toLocaleDateString('ar-EG',{weekday:'long'})+' '+esc(d);
+const report=x=>x.rep?`تاريخ الانتهاء: ${esc(x.rep.end)}\nالاستجابة: ${esc(x.rep.resp)}\nشكل ظهورها: ${esc(x.rep.how)}\nالتعميم والتأكيد: ${esc(x.rep.gen)}\nتعليق: ${esc(x.rep.note)}\n<small>${esc(x.rep.byn)}، ${day(x.rep.date)}</small>`:'';
+const saveSecs=l=>col('meta').doc('sections').set({list:l});
+function addSec(){const v=val('secn');if(v)run(()=>saveSecs([...new Set([...secs,v])]),'تمت إضافة القسم.')}
+function delSec(i){if(confirm('حذف القسم '+secs[i]+'؟'))run(()=>saveSecs(secs.filter((x,j)=>j!=i)),'تم الحذف.')}
+function saveItem(){if(!val('isec'))return say('أضف قسماً أولاً.');if(!need('iprob','iplan'))return;
+ const d={sec:val('isec'),problem:val('iprob'),plan:val('iplan')},id=edit,kid=cur;
+ run(async()=>{if(id){await col('items').doc(id).update(d);notice={kid,text:'تم تعديل بند في برنامج '+kid+': '+d.problem};edit=''}else await col('items').add({...d,kid,st:0,order:Date.now()})},'تم الحفظ.')}
+function delItem(id){const x=items.find(i=>i.id==id);if(!confirm('حذف البند؟'))return;
+ run(async()=>{await col('items').doc(id).delete();notice={kid:x.kid,text:'تم حذف بند من برنامج '+x.kid+': '+x.problem};edit=''},'تم الحذف.')}
+function sendNotice(){const txt=val('ntxt'),to=val('nto'),kid=notice.kid;if(!txt)return say('اكتب التنبيه.');
+ run(async()=>{const ids=to=='all'?['all']:((await col('kids').doc(kid).get()).data()?.sps||[]);
+  if(!ids.length)throw Error('لا يوجد أخصائيون لهذا الطفل');
+  for(const i of ids)await col('alerts').add({to:i,txt,date:today()});notice=null},'تم إرسال التنبيه.')}
+function sendRep(id){if(!need('d_'+id,'a_'+id,'b_'+id))return;
+ upd('items',id,{st:1,rep:{end:val('d_'+id),resp:val('a_'+id),how:val('b_'+id),gen:val('g_'+id),note:val('c_'+id),by:me.id,byn:me.n,date:today()}})}
 function saveFile(){const d=read();run(()=>col('files').doc(cur).set(d),'تم حفظ الاستمارة.')}
 function addKid(){const k=val('kname').replace(/['"\\\/<>&]/g,'-');if(!need('kname','f0','f1','f2'))return;if(kidList.includes(k))return say('الاسم مسجل من قبل، اكتب الاسم رباعي.');const d=read();
  run(async()=>{const b=db.batch();b.set(col('kids').doc(k),{sps:[]});b.set(col('files').doc(k),d);await b.commit()},'تم تسجيل الطفل.')}
@@ -75,7 +92,7 @@ function addS(){if(!need('sp','stype','kid','when'))return;const k=val('kid'),ty
  run(async()=>{await col('kids').doc(k).set({sps:firebase.firestore.FieldValue.arrayUnion(sp)},{merge:true});const when=val('when');
   if((await list(col('sessions').where('kid','==',k))).some(x=>Math.abs(new Date(x.when)-new Date(when))<3600000))throw Error('هذا الطفل له جلسة أخرى في نفس الساعة');
   await col('sessions').doc(k+'_'+when).set({sp,spn,type,kid:k,when,note:''})},'تمت إضافة الحصة.')}
-function addK(){if(need('kid','txt'))run(()=>col('notes').add({kid:val('kid'),type:val('type'),txt:val('txt'),by:me.id,byn:me.n,ok:can('approve'),date:today()}),'تم الإرسال.')}
+function addK(){if(need('kid','txt'))run(()=>col('notes').add({kid:val('kid'),type:'ملاحظة على البرنامج',txt:val('txt'),by:me.id,byn:me.n,ok:can('approve'),date:today()}),'تم الإرسال.')}
 function addA(){if(need('txt'))run(()=>col('alerts').add({to:val('to'),txt:val('txt'),date:today()}),'تم إرسال التنبيه.')}
 function addL(){if(!need('day','why'))return;const day=val('day'),why=val('why');
  run(async()=>{const mine=await list(col('leave').where('by','==',me.id));
@@ -103,16 +120,30 @@ async function draw(){
   h+=rows?`<div class="t"><table><tr><th>الموعد</th><th>الطفل</th><th>نوع الجلسة</th><th>الأخصائي</th><th>ملاحظة الحصة</th></tr>${rows}</table></div>`:card('لا توجد حصص.');
  }
  if(t==1){
-  const ap=can('approve'),f=can('files'),mine=all||ap?[]:(await list(col('kids').where('sps','array-contains',me.id))).map(k=>k.id);
-  const kids=all||ap||f?kidList:mine;if(!kids.includes(cur))cur=kids[0]||'';
+  const ap=can('approve'),f=can('files'),mine=ap?[]:(await list(col('kids').where('sps','array-contains',me.id))).map(k=>k.id);
+  const kids=all||ap||f?kidList:mine;if(!kids.includes(cur)){cur=kids[0]||'';edit=''}
+  secs=(await col('meta').doc('sections').get()).data()?.list||[];
+  if(notice)h+=card(`<b>هل تريد التنبيه على أخصائيي الطفل ${esc(notice.kid)} بالتعديل؟</b><textarea id="ntxt">${esc(notice.text)}</textarea><select id="nto"><option value="kid">أخصائيي الطفل فقط</option><option value="all">الجميع</option></select>${btn('إرسال التنبيه','sendNotice()')}<button onclick="notice=null;draw()">لا</button>`);
+  if(ap){const w=await list(col('items').where('st','==',1));
+   h+=w.map(x=>card(`<b>بانتظار موافقتك: ${esc(x.kid)}</b>\n${esc(x.problem)}\n${report(x)}\n${btn('موافقة وشطب البند',`upd('items','${x.id}',{st:2})`)}${btn('رفض وإبقاؤه',`upd('items','${x.id}',{st:0})`)}`)).join('')}
+  if(me.boss)h+=card(`<details><summary><b>أقسام البرنامج</b></summary>${input('secn','مثلاً: القراءة')}${btn('إضافة قسم','addSec()')}${secs.map((x,i)=>`<p>${esc(x)} <button onclick="delSec(${i})">حذف</button></p>`).join('')}</details>`);
+  h+=card(`<label>ملف الطفل<select id="kid" onchange="cur=this.value;edit='';notice=null;draw()">${kids.map(k=>`<option ${k==cur?'selected':''}>${esc(k)}</option>`).join('')}</select></label>`);
+  if(f&&cur){const v=(await col('files').doc(cur).get()).data()||{};h+=card(`<details><summary><b>استمارة الطفل</b></summary>${form(v)}${btn('حفظ الاستمارة','saveFile()')}</details>`)}
+  if(cur&&(ap||mine.includes(cur))){
+   items=(await list(col('items').where('kid','==',cur))).sort((a,b)=>a.order-b.order);
+   const open=items.filter(x=>x.st!=2),names=[...new Set([...secs,...open.map(x=>x.sec)])];
+   if(ap){const e=items.find(x=>x.id==edit)||{};
+    h+=card(`<b>${e.id?'تعديل بند':'إضافة بند للبرنامج'}</b><select id="isec">${names.map(s=>`<option ${s==e.sec?'selected':''}>${esc(s)}</option>`).join('')}</select><textarea id="iprob" placeholder="المشكلة (مثلاً: قصور في نطق حرف الراء)">${esc(e.problem||'')}</textarea><textarea id="iplan" placeholder="الحل أو البرنامج المقترح">${esc(e.plan||'')}</textarea>${btn('حفظ البند','saveItem()')}`)}
+   h+='<h2>برنامج الطفل</h2>'+(names.map(s=>{const l=open.filter(x=>x.sec==s);return l.length?card(`<b>${esc(s)}</b>`+l.map((x,i)=>`<div>${i+1}. ${esc(x.problem)}<details><summary>▼ البرنامج المقترح</summary>${esc(x.plan)}</details>${ap?`<button onclick="edit='${x.id}';draw()">تعديل</button> <button onclick="delItem('${x.id}')">حذف</button>`:''}</div>`).join('')):''}).join('')||card('لا توجد بنود بعد.'));
+   h+='<h2>التطور الشهري</h2>'+open.map(x=>card(x.st==1?`${esc(x.problem)}\n<small>أُرسل للمراجعة</small>`:`<label><input type="checkbox" style="width:auto" onchange="$('r${x.id}').hidden=!this.checked"> ${esc(x.problem)}</label><div id="r${x.id}" hidden><label>تاريخ انتهاء العرض<input type="date" id="d_${x.id}"></label><textarea id="a_${x.id}" placeholder="نوع الاستجابة التي قدمها الطفل"></textarea><textarea id="b_${x.id}" placeholder="ظهرت في أي شكل بالتحديد"></textarea><label>تم التعميم والتأكيد؟<select id="g_${x.id}"><option>نعم</option><option>لا</option></select></label><textarea id="c_${x.id}" placeholder="تعليق"></textarea>${btn('إرسال','sendRep(\''+x.id+'\')')}</div>`)).join('');
+   h+=items.filter(x=>x.st==2).map(x=>card(`✅ <b>${esc(x.sec)}: ${esc(x.problem)}</b>\n${report(x)}`)).join('');
+  }
   let q=[];
   if(ap)q=await list(col('notes'));
   else{const r=await Promise.all([list(col('notes').where('by','==',me.id)),...(all?[list(col('notes').where('ok','==',true))]:mine.map(k=>list(col('notes').where('kid','==',k).where('ok','==',true))))]);
    q=[...new Map(r.flat().map(x=>[x.id,x])).values()]}
-  h+=card(`<label>ملف الطفل<select id="kid" onchange="cur=this.value;draw()">${kids.map(k=>`<option ${k==cur?'selected':''}>${esc(k)}</option>`).join('')}</select></label>`);
-  if(f&&cur){const v=(await col('files').doc(cur).get()).data()||{};h+=card(`<details><summary><b>استمارة الطفل</b></summary>${form(v)}${btn('حفظ الاستمارة','saveFile()')}</details>`)}
-  h+=card(`<b>برنامج الطفل</b><select id="type"><option>برنامج العمل</option><option>التطور الشهري</option><option>ملاحظة على البرنامج</option></select><textarea id="txt" placeholder="اكتب هنا"></textarea>${btn(ap?'إضافة':'إرسال للمراجعة','addK()')}`);
-  h+=q.filter(x=>x.kid==cur).sort((a,b)=>b.date.localeCompare(a.date)).map(x=>card(`<b>${esc(x.type)}</b>\n${esc(x.txt)}\n<small>${esc(x.byn)}، ${esc(x.date)}${x.ok?'':'، في انتظار المراجعة'}</small>${ap&&!x.ok?'\n'+btn('اعتماد',`upd('notes','${x.id}',{ok:true})`)+delBtn('notes',x.id):''}`)).join('');
+  h+=card(`<b>ملاحظات على البرنامج</b><textarea id="txt" placeholder="اكتب ملاحظتك"></textarea>${btn(ap?'إضافة':'إرسال للمراجعة','addK()')}`);
+  h+=q.filter(x=>x.kid==cur||(ap&&!x.ok)).sort((a,b)=>b.date.localeCompare(a.date)).map(x=>card(`<b>${esc(x.kid)}</b>\n${esc(x.txt)}\n<small>${esc(x.byn)}، ${day(x.date)}${x.ok?'':'، في انتظار المراجعة'}</small>${ap&&!x.ok?'\n'+btn('اعتماد',`upd('notes','${x.id}',{ok:true})`)+delBtn('notes',x.id):''}`)).join('');
  }
  if(t==2){
   const al=can('alerts'),a=await list(al?col('alerts'):col('alerts').where('to','in',['all',me.id]));
