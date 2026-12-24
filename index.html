@@ -39,7 +39,7 @@ firebase.initializeApp(cfg);
 const auth=firebase.auth(),db=firebase.firestore(),maker=firebase.initializeApp(cfg,'maker').auth();
 maker.setPersistence('none');
 const BOSS='admin@alfaleh.app',mail=u=>u.trim().toLowerCase()+'@alfaleh.app';
-const P={sched:'رؤية كل الجداول وإضافة حصص',approve:'إدارة برامج الأطفال واعتماد الإنجازات والملاحظات',alerts:'إرسال التنبيهات',leave:'الموافقة على الغياب',files:'تسجيل الأطفال ورؤية استماراتهم'};
+const P={sched:'رؤية كل الجداول وإضافة حصص',approve:'إدارة برامج الأطفال واعتماد الإنجازات والملاحظات',alerts:'إرسال التنبيهات',leave:'الموافقة على الغياب',files:'تسجيل الأطفال ورؤية استماراتهم',staff:'إضافة موظفين جدد'};
 let cur='';
 const F=['اسم الأب','اسم الأم','تاريخ الميلاد','النوع','تليفون الأب','تليفون الأم','العنوان','وظيفة الأب','وظيفة الأم','جهة التحويل','التشخيص','نتائج الاختبارات ودرجة الذكاء','الشكوى الأساسية','تاريخ الحمل والولادة','التطور (الجلوس والمشي وأول كلمة)','الأمراض والتشنجات والأدوية','السمع والنظر','جلسات أو حضانة أو مدرسة سابقة','حالات مشابهة في العائلة وصلة القرابة بين الأبوين','ملاحظات أخرى'];
 const form=v=>F.map((l,i)=>`<label>${l}${i==2?`<input id="f${i}" type="date" value="${esc(v[l]||'')}">`:`<textarea id="f${i}" rows="1">${esc(v[l]||'')}</textarea>`}</label>`).join('');
@@ -80,7 +80,10 @@ const card=h=>`<div class="c">${h}</div>`;
 const btn=(t,f)=>`<button class="p" onclick="${f}">${t}</button> `;
 const input=(id,t,type='text')=>`<input id="${id}" type="${type}" placeholder="${t}" autocomplete="off">`;
 const boxes=(id,p)=>Object.entries(P).map(([k,t])=>`<label style="display:block"><input type="checkbox" style="width:auto" id="${id}${k}" ${p.includes(k)?'checked':''}> ${t}</label>`).join('');
-const picked=id=>Object.keys(P).filter(k=>$(id+k).checked);
+const picked=id=>Object.keys(P).filter(k=>$(id+k)?.checked);
+const nextNum=()=>Math.max(0,...staff.map(u=>+u.num||0))+1;
+const numInput=(id,v)=>`<label>رقم الموظف<input id="${id}num" type="number" min="1" value="${esc(v||'')}"></label>`;
+const numTaken=(n,id)=>staff.some(u=>u.id!=id&&String(u.num)==n);
 const list=async q=>(await q.get()).docs.map(d=>({id:d.id,...d.data()}));
 const col=n=>db.collection(n),today=()=>new Date().toLocaleDateString('en-CA');
 const opts=g=>staff.filter(u=>!u.off&&(!g||(u.role||'sp')==g)).map(u=>`<option value="${u.id}">${esc(u.n)}</option>`).join('');
@@ -100,11 +103,11 @@ const cvForm=(id,v)=>CV.map((l,i)=>`<label>${l}<textarea id="${id}c${i}" rows="1
 const cvRead=id=>Object.fromEntries(CV.map((l,i)=>[l,val(id+'c'+i)]));
 const roleSel=(id,v)=>`<label>الفئة<select id="${id}role">${Object.entries({sp:'أخصائي أساسي',tr:'متدرب / مساعد',admin:'إداري'}).map(([k,t])=>`<option value="${k}" ${k==v?'selected':''}>${t}</option>`).join('')}</select></label>`;
 const myCourses=id=>'<p><b>الكورسات:</b></p>'+(courses.filter(c=>c.att.includes(id)).map(c=>`<p>${esc(c.name)}، ${esc(c.date)}، ${esc(c.days)} يوم، ${esc(c.hours)} ساعة</p>`).join('')||'<small>لا توجد.</small>');
-function addU(){if(!need('nn','nu','np'))return;const u=val('nu').toLowerCase();
+function addU(){if(!need('nn','nu','np','newnum'))return;if(numTaken(val('newnum')))return say('رقم الموظف مستخدم من قبل.');const u=val('nu').toLowerCase();
  if(!/^[a-z0-9._-]+$/.test(u)||u=='admin')return say('اسم المستخدم بحروف إنجليزية وأرقام فقط، وغير admin.');
- const d={n:val('nn'),user:u,p:picked('new'),types:tpick('new'),role:val('newrole'),off:false},cv=cvRead('new');
+ const d={n:val('nn'),num:val('newnum'),user:u,p:me.boss?picked('new'):[],types:tpick('new'),role:val('newrole'),off:false},cv=cvRead('new');
  run(async()=>{const x=await maker.createUserWithEmailAndPassword(mail(u),val('np'));await col('users').doc(x.user.uid).set(d);await col('cv').doc(x.user.uid).set(cv);await maker.signOut()},'تمت الإضافة.')}
-function saveEmp(id){const u={p:picked(id),types:tpick(id),role:val(id+'role')},cv=cvRead(id);run(async()=>{await col('users').doc(id).update(u);await col('cv').doc(id).set(cv)},'تم الحفظ.')}
+function saveEmp(id){const num=val(id+'num');if(num&&numTaken(num,id))return say('رقم الموظف مستخدم من قبل.');const u={num,p:picked(id),types:tpick(id),role:val(id+'role')},cv=cvRead(id);run(async()=>{await col('users').doc(id).update(u);await col('cv').doc(id).set(cv)},'تم الحفظ.')}
 function delEmp(id){const u=staff.find(x=>x.id==id);if(!confirm('حذف '+u.n+' نهائياً؟ سيُحذف ملفه ولن يستطيع الدخول.'))return;
  run(async()=>{const b=db.batch();b.delete(col('users').doc(id));b.delete(col('cv').doc(id));await b.commit()},'تم حذف الموظف.')}
 function renameType(i){const n=val('ty'+i),o=types[i];if(!n||n==o)return;if(types.includes(n))return say('النوع موجود.');
@@ -173,10 +176,10 @@ function changeP(){const p=val('mp');if(p.length<8)return say('كلمة المر
 async function draw(){
  if(!me){$('top').innerHTML=$('tabs').innerHTML='';$('view').innerHTML=card(`<b>تسجيل الدخول</b>${input('lu','اسم المستخدم')}${input('lp','كلمة المرور','password')}${btn('دخول','login()')}`);return}
  $('top').innerHTML=`<p>أهلاً ${esc(me.n)} <button onclick="auth.signOut()">خروج</button></p>`;
- const T=['الجدول','برامج الأطفال','التنبيهات','الغياب','حسابي'].map((x,i)=>[i,x]);if(can('sched')||can('files'))T.push([6,'الأطفال']);if(me.boss)T.push([5,'الموظفين'],[7,'أنواع الجلسات'],[8,'الكورسات']);
+ const T=['الجدول','برامج الأطفال','التنبيهات','الغياب','حسابي'].map((x,i)=>[i,x]);if(can('sched')||can('files'))T.push([6,'الأطفال']);if(!me.boss&&can('staff'))T.push([5,'الموظفين']);if(me.boss)T.push([5,'الموظفين'],[7,'أنواع الجلسات'],[8,'الكورسات']);
  $('tabs').innerHTML=T.map(([i,t])=>`<button class="${i==tab?'p':''}" onclick="tab=${i};say('');draw()">${t}</button>`).join('');
  const t=tab,all=can('sched');let h='';
- if(me.boss||all||can('alerts')){const raw=await list(col('users'));types=raw.find(u=>u.id=='_types')?.list||[];staff=raw.filter(u=>u.id!='_types')}
+ if(me.boss||all||can('alerts')||can('staff')){const raw=await list(col('users'));types=raw.find(u=>u.id=='_types')?.list||[];staff=raw.filter(u=>u.id!='_types')}
  if(all||can('files')||can('approve'))kidList=(await list(col('kids'))).map(k=>k.id).sort((a,b)=>a.localeCompare(b,'ar'));
  if(t==0){
   if(me.boss)await fixWeeks();
@@ -240,12 +243,13 @@ async function draw(){
  if(t==5&&me.boss){cvs=Object.fromEntries((await list(col('cv'))).map(x=>[x.id,x]));
   const l=staff.filter(u=>(u.role||'sp')==view);
   h=Object.entries(R).map(([k,n])=>`<button class="${k==view?'p':''}" onclick="view='${k}';draw()">${n} (${staff.filter(u=>(u.role||'sp')==k).length})</button> `).join('')
-  +card(`<details><summary><b>إضافة موظف جديد</b></summary>${input('nn','الاسم')}${input('nu','اسم المستخدم (إنجليزي)')}${input('np','كلمة المرور (8 على الأقل)','password')}${roleSel('new',view)}${cvForm('new',{})}${tbox('new',[])}<p><b>الصلاحيات:</b></p>${boxes('new',[])}${btn('إضافة','addU()')}</details>`)
-  +l.map(u=>card(`<details><summary><b>${esc(u.n)}</b> (${esc(u.user)})${u.off?' موقوف':''}</summary>${roleSel(u.id,u.role||'sp')}${cvForm(u.id,cvs[u.id]||{})}${tbox(u.id,u.types||[])}${myCourses(u.id)}<p><b>الصلاحيات:</b></p>${boxes(u.id,u.p)}${btn('حفظ',`saveEmp('${u.id}')`)}<button onclick="upd('users','${u.id}',{off:${!u.off}})">${u.off?'تفعيل':'إيقاف'}</button> <button onclick="delEmp('${u.id}')">حذف نهائي</button></details>`)).join('');}
+  +card(`<details><summary><b>إضافة موظف جديد</b></summary>${input('nn','الاسم')}${input('nu','اسم المستخدم (إنجليزي)')}${input('np','كلمة المرور (8 على الأقل)','password')}${numInput('new',nextNum())}${roleSel('new',view)}${cvForm('new',{})}${tbox('new',[])}<p><b>الصلاحيات:</b></p>${boxes('new',[])}${btn('إضافة','addU()')}</details>`)
+  +l.map(u=>card(`<details><summary>${u.num?esc(u.num)+' - ':''}<b>${esc(u.n)}</b> (${esc(u.user)})${u.off?' موقوف':''}</summary>${numInput(u.id,u.num)}${roleSel(u.id,u.role||'sp')}${cvForm(u.id,cvs[u.id]||{})}${tbox(u.id,u.types||[])}${myCourses(u.id)}<p><b>الصلاحيات:</b></p>${boxes(u.id,u.p)}${btn('حفظ',`saveEmp('${u.id}')`)}<button onclick="upd('users','${u.id}',{off:${!u.off}})">${u.off?'تفعيل':'إيقاف'}</button> <button onclick="delEmp('${u.id}')">حذف نهائي</button></details>`)).join('');}
+ if(t==5&&!me.boss&&can('staff'))h=card(`<b>إضافة موظف جديد</b>${input('nn','الاسم')}${numInput('new',nextNum())}${input('nu','اسم المستخدم (إنجليزي)')}${input('np','كلمة المرور (8 على الأقل)','password')}${roleSel('new','sp')}${cvForm('new',{})}${tbox('new',[])}${btn('إضافة','addU()')}`)+card('<b>الموظفين</b>'+staff.map(u=>`<div>${esc(u.num||'-')}: ${esc(u.n)}</div>`).join(''));
  if(t==7&&me.boss)h=card(`${input('tn','نوع جديد، مثلاً: تخاطب')}${btn('إضافة النوع','addType()')}`)+types.map((x,i)=>card(`<input id="ty${i}" value="${esc(x)}">${btn('حفظ التعديل',`renameType(${i})`)}<button onclick="delType(${i})">حذف</button>`)).join('');
  if(t==8&&me.boss)h=card(`<details><summary><b>إضافة كورس</b></summary>${input('cn','اسم الكورس')}<textarea id="ci" placeholder="معلومات عن الكورس"></textarea>${input('ct','اسم المحاضر')}<label>تاريخ الكورس<input id="cd" type="date"></label>${input('cdays','المدة بالأيام','number')}${input('ch','عدد الساعات','number')}${btn('إضافة','addC()')}</details>`)
   +courses.sort((a,b)=>b.date.localeCompare(a.date)).map(c=>card(`<b>${esc(c.name)}</b>\n${esc(c.info)}\nالمحاضر: ${esc(c.teacher)}\n${esc(c.date)}، ${esc(c.days)} يوم، ${esc(c.hours)} ساعة\n<b>الحاضرون:</b>${staff.filter(u=>c.att.includes(u.id)).map(u=>`<div>${esc(u.n)} <button onclick="attend('${c.id}','${u.id}',false)">إزالة</button></div>`).join('')}<select onchange="attend('${c.id}',this.value,true)"><option value="">+ أضف حاضر</option>${Object.entries(R).map(([k,n])=>`<optgroup label="${n}">${staff.filter(u=>(u.role||'sp')==k&&!c.att.includes(u.id)).map(u=>`<option value="${u.id}">${esc(u.n)}</option>`).join('')}</optgroup>`).join('')}</select>`)).join('');
- if(t==4&&!me.boss){courses=await list(col('courses').where('att','array-contains',me.id));const v=(await col('cv').doc(me.id).get()).data()||{};h+=card('<b>ملفي</b>'+CV.map(l=>v[l]?`<div>${l}: ${esc(v[l])}</div>`:'').join('')+myCourses(me.id))}
+ if(t==4&&!me.boss){courses=await list(col('courses').where('att','array-contains',me.id));const v=(await col('cv').doc(me.id).get()).data()||{};h+=card('<b>ملفي</b><div>رقم الموظف: '+esc(me.num||'-')+'</div>'+CV.map(l=>v[l]?`<div>${l}: ${esc(v[l])}</div>`:'').join('')+myCourses(me.id))}
  if(t==tab&&me){$('view').innerHTML=h;if($('stype')){if(pre){$('sp').value=pre.sp;$('when').value=pre.when;$('addbox').open=true}fillTypes();orig=pre?.orig||null;if(orig){$('stype').value=orig.type||'';$('kid').value=orig.kid;$('as').value=orig.as||'';$('rep').parentNode.hidden=true;$('abtn').textContent='حفظ التعديل';$('addbox').querySelector('summary').textContent='تعديل الجلسة'}if(pre){pre=null;$('addbox').scrollIntoView()}}}
 }
 </script></body></html>
