@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>تصوير الجلسة - مركز الفالح</title>
+<meta name="claude:search" content="نموذج تجريبي لشاشة تصوير فيديو على الموبايل: تسجيل، معاينة، حفظ أو تجاهل، اختيار اسم، ثم رسالة شكر مع قصاصات ملونة.">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef6f6;--card:#fff;--ink:#12343b;--main:#0f766e;--on:#fff;--sun:#f5b301}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0e2226;--card:#173238;--ink:#e8f4f3;--main:#4fd1c5;--on:#06201d}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0e2226;--card:#173238;--ink:#e8f4f3;--main:#4fd1c5;--on:#06201d}
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Cairo,Tahoma,sans-serif;text-align:center}
+main{max-width:420px;margin:auto;padding:24px 18px}
+h1{font-size:1.4rem;margin:0 0 4px}
+section{display:none;margin-top:24px}
+section.on{display:block}
+button,.rec{display:block;width:100%;margin:10px 0;padding:14px;border:2px solid var(--main);border-radius:14px;font:800 1.05rem Cairo,Tahoma,sans-serif;background:var(--main);color:var(--on);cursor:pointer}
+button.alt{background:transparent;color:var(--ink)}
+.name{background:var(--card);color:var(--ink);border-color:transparent;text-align:right}
+.rec{width:190px;height:190px;border-radius:50%;margin:40px auto;display:grid;place-content:center;border:12px solid var(--sun);font-size:1.4rem}
+.wrap{position:relative}
+video{width:100%;max-height:55vh;border-radius:14px;background:#000}
+.logo{position:absolute;top:10px;right:10px;background:#fff;color:#0f766e;padding:2px 10px;border-radius:8px;font-weight:800;font-size:.85rem;pointer-events:none}
+.thanks{font-size:2rem;font-weight:800;margin:60px 0 30px}
+i{position:fixed;top:-12px;width:9px;height:14px;animation:fall 2.6s ease-in forwards;pointer-events:none}
+@keyframes fall{to{transform:translateY(105vh) rotate(720deg)}}
+@media (prefers-reduced-motion:reduce){i{display:none}}
+</style>
+</head>
+<body>
+<main>
+<h1>مركز الفالح للتخاطب</h1>
+<div>نموذج تجريبي، الفيديو لا يُحفظ ولا يُرسل</div>
+
+<section id="s1" class="on">
+  <button class="rec" id="start">صوّر فيديو</button>
+  <p id="err" role="alert"></p>
+</section>
+
+<section id="s0">
+  <div class="wrap"><video id="live" autoplay muted playsinline></video><span class="logo">مركز الفالح</span></div>
+  <button id="stop">إيقاف التسجيل ⏹</button>
+</section>
+
+<section id="s2">
+  <div class="wrap"><video id="vid" controls playsinline></video><span class="logo">مركز الفالح</span></div>
+  <button id="keep">حفظ</button>
+  <button class="alt" id="drop">تجاهل</button>
+</section>
+
+<section id="s3">
+  <h2>الفيديو لمين؟</h2>
+  <div id="names"></div>
+  <button class="alt" id="back">رجوع</button>
+</section>
+
+<section id="s4">
+  <div class="thanks">شكراً يا أشطر أخصائية 🎉</div>
+  <p id="who"></p>
+  <button id="again">تصوير فيديو جديد</button>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let url;
+function show(n){document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===n))}
+let rec,stream;
+function reset(){$('vid').pause();$('vid').removeAttribute('src');$('vid').load();if(url)URL.revokeObjectURL(url);url=null;show('s1')}
+$('start').onclick=async()=>{
+  $('err').textContent='';$('start').disabled=true;
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:true});
+    const parts=[];
+    rec=new MediaRecorder(stream);
+    rec.ondataavailable=e=>parts.push(e.data);
+    rec.onstop=()=>{stream.getTracks().forEach(t=>t.stop());url=URL.createObjectURL(new Blob(parts,{type:rec.mimeType}));$('vid').src=url;show('s2')};
+    $('live').srcObject=stream;rec.start();show('s0');
+  }catch(e){
+    if(stream)stream.getTracks().forEach(t=>t.stop());
+    $('err').textContent='الكاميرا مش متاحة هنا. افتح رابط الصفحة في متصفح Chrome أو Safari ووافق على الكاميرا والميكروفون.';
+  }
+  $('start').disabled=false;
+};
+$('stop').onclick=()=>rec.stop();
+$('keep').onclick=()=>{$('vid').pause();show('s3')};
+$('drop').onclick=$('again').onclick=reset;
+$('back').onclick=()=>show('s2');
+['طفل تجريبي ١','طفل تجريبي ٢','طفل تجريبي ٣'].forEach(n=>{
+  const b=document.createElement('button');b.className='name';b.textContent=n;
+  b.onclick=()=>{$('who').textContent='تم اختيار: '+n;reset();show('s4');party()};
+  $('names').appendChild(b);
+});
+function party(){
+  const c=['#f5b301','#0f766e','#e85d75','#4f8ef7'];
+  for(let k=0;k<70;k++){const p=document.createElement('i');p.style.cssText=`left:${Math.random()*100}%;background:${c[k%4]};animation-delay:${Math.random()*.8}s`;document.body.appendChild(p);setTimeout(()=>p.remove(),3600)}
+}
+</script>
+</body>
+</html>
