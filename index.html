@@ -117,26 +117,27 @@ let week=wk(local(new Date())),sess=[],fixed=false;
 function move(n){const x=new Date(week+'T12:00');x.setDate(x.getDate()+n);week=local(x);draw()}
 async function fixWeeks(){if(fixed)return;const old=(await list(col('sessions'))).filter(x=>!x.wk);
  for(let i=0;i<old.length;i+=200){const b=db.batch();old.slice(i,i+200).forEach(({id,...d})=>{b.set(col('sessions').doc(),{...d,wk:wk(d.when)});b.delete(col('sessions').doc(id))});await b.commit()}fixed=true}
-function addS(){if(!need('sp','stype','kid','when'))return;const k=val('kid'),type=val('stype'),as=val('as'),asn=staff.find(u=>u.id==as)?.n||'',sp=val('sp'),spn=staff.find(u=>u.id==sp).n,first=val('when'),rec=val('rep')=='1';
+function addS(){if(!need('sp','stype','kid','when'))return;const k=val('kid'),type=val('stype'),as=val('as'),asn=staff.find(u=>u.id==as)?.n||'',sp=val('sp'),spn=staff.find(u=>u.id==sp).n,first=val('when'),ed=orig,rec=!ed&&val('rep')=='1';
  const dates=[first];
  if(rec){const d=new Date(first),end=new Date(first);end.setMonth(end.getMonth()+Number(val('months')));
   for(d.setDate(d.getDate()+7);d<end;d.setDate(d.getDate()+7))dates.push(local(d)+first.slice(10))}
  run(async()=>{const old=await list(col('sessions').where('kid','==',k));
-  const free=dates.filter(w=>!old.some(x=>Math.abs(new Date(x.when)-new Date(w))<3600000));
+  const free=dates.filter(w=>!old.some(x=>x.id!=ed?.id&&Math.abs(new Date(x.when)-new Date(w))<3600000));
   if(!free.length)throw Error('هذا الطفل له جلسة أخرى في نفس الساعة');
-  const b=db.batch(),sr=rec?col('sessions').doc().id:'';
+  const b=db.batch(),sr=ed?ed.sr||'':rec?col('sessions').doc().id:'';
+  if(ed)b.delete(col('sessions').doc(ed.id));
   b.set(col('kids').doc(k),{sps:firebase.firestore.FieldValue.arrayUnion(sp)},{merge:true});
-  free.forEach(when=>b.set(col('sessions').doc(k+'_'+when),{sp,spn,as,asn,type,kid:k,when,wk:wk(when),sr,note:''}));
+  free.forEach(when=>b.set(ed?col('sessions').doc():col('sessions').doc(k+'_'+when),{sp,spn,as,asn,type,kid:k,when,wk:wk(when),sr,note:ed?ed.note||'':''}));
   await b.commit();week=wk(first);
   const skip=dates.filter(w=>!free.includes(w));
-  setTimeout(()=>say('تمت إضافة '+free.length+' حصة.'+(skip.length?' لم تُضف بسبب تعارض: '+skip.map(w=>w.slice(0,10)).join('، '):'')),800)})}
+  setTimeout(()=>say((ed?'تم تعديل الجلسة.':'تمت إضافة '+free.length+' حصة.')+(skip.length?' لم تُضف بسبب تعارض: '+skip.map(w=>w.slice(0,10)).join('، '):'')),800)})}
 function delSeries(id){const x=sess.find(y=>y.id==id);if(!confirm('حذف هذه الحصة وكل الحصص الدورية التالية لها؟ ستُحذف ملاحظاتها أيضاً.'))return;
  run(async()=>{const l=(await list(col('sessions').where('sr','==',x.sr))).filter(y=>y.when>=x.when),b=db.batch();l.forEach(y=>b.delete(col('sessions').doc(y.id)));await b.commit()},'تم الحذف.')}
 let sview='week',selDay=local(new Date()),selSp='',showAll=false,pre=null;
 const HOURS=[...Array(13)].map((x,i)=>i+8),p2=n=>String(n).padStart(2,'0');
 const at=(date,h,sp)=>sess.filter(x=>{if(x.sp!=sp&&x.as!=sp||x.when.slice(0,10)!=date)return false;const m=+x.when.slice(11,13)*60+ +x.when.slice(14);return m<(h+1)*60&&m+60>h*60});
 function cell(date,h,sp,empty){const l=at(date,h,sp);
- if(l.length)return '<td class="busy">'+l.map(x=>`<b>${esc(x.kid)}</b><br>${esc(x.type||'')}${x.when.slice(14)!='00'?'<br><small>'+rng(x.when)+'</small>':''}`).join('<hr>')+'</td>';
+ if(l.length)return '<td class="busy">'+l.map(x=>`<b>${esc(x.kid)}</b><br>${esc(x.type||'')}${x.when.slice(14)!='00'?'<br><small>'+rng(x.when)+'</small>':''}${can('sched')?tools(x):''}`).join('<hr>')+'</td>';
  return `<td class="free">${empty}${can('sched')&&staff.some(u=>u.id==sp&&(u.role||'sp')=='sp')?`<br><button class="noprint" onclick="addAt('${sp}','${date}T${p2(h)}:00')" title="إضافة حصة">＋</button>`:''}</td>`}
 const sheet=(title,table)=>`<button class="p" onclick="window.print()">🖨 طباعة الجدول</button><div id="print"><div class="ph"><img src="${document.querySelector('main img').src}" alt=""><b>مركز الفالح للتخاطب و تنمية المهارات</b></div><h2>${title}</h2><div class="t"><table class="grid">${table}</table></div></div>`;
 const hourName=h=>h12(h,'00');
@@ -146,6 +147,16 @@ function weekGrid(sp,n){const days=[...Array(7)].map((x,i)=>{const d=new Date(we
 function dayGrid(){const list=staff.filter(u=>(u.role||'sp')=='sp'&&!u.off&&(showAll||sess.some(x=>x.sp==u.id&&x.when.slice(0,10)==selDay)));
  return sheet('الجدول المجمع: '+day(selDay),'<tr><th>الأخصائي</th>'+HOURS.map(h=>`<th>${hourName(h)}</th>`).join('')+'</tr>'+list.map(u=>`<tr><th>${esc(u.n)}</th>`+HOURS.map(h=>cell(selDay,h,u.id,'بدون جلسة')).join('')+'</tr>').join(''))}
 function addAt(sp,when){pre={sp,when};draw()}
+let orig=null;
+const tools=x=>`<div class="noprint"><button title="تعديل" onclick="editSess('${x.id}')">✎</button> <button title="حذف" onclick="delS('${x.id}')">🗑</button></div>`;
+function editSess(id){const x=sess.find(y=>y.id==id);pre={...x,orig:x};draw()}
+function delS(id){const x=sess.find(y=>y.id==id);if(confirm('حذف جلسة '+x.kid+' يوم '+x.when.slice(0,10)+'؟ ستُحذف ملاحظتها أيضاً.'))run(()=>col('sessions').doc(id).delete(),'تم حذف الجلسة.')}
+async function purge(){const f=val('pf'),t=val('pt');if(!t)return say('حدد تاريخ «إلى».');if(f&&f>t)return say('تاريخ «من» بعد تاريخ «إلى».');
+ run(async()=>{const l=await list(col('sessions').where('when','>=',f||'0000').where('when','<=',t+'T23:59'));
+  if(!l.length)throw Error('لا توجد جلسات في هذه الفترة');
+  if(!confirm('سيتم حذف '+l.length+' جلسة '+(f?'من '+f+' ':'')+'حتى '+t+' مع ملاحظاتها نهائياً. متأكد؟'))throw Error('تم الإلغاء');
+  for(let i=0;i<l.length;i+=400){const b=db.batch();l.slice(i,i+400).forEach(x=>b.delete(col('sessions').doc(x.id)));await b.commit()}
+  setTimeout(()=>say('تم حذف '+l.length+' جلسة.'),800)})}
 function addK(){if(need('kid','txt'))run(()=>col('notes').add({kid:val('kid'),type:'ملاحظة على البرنامج',txt:val('txt'),by:me.id,byn:me.n,ok:can('approve'),date:today()}),'تم الإرسال.')}
 function addA(){if(need('txt'))run(()=>col('alerts').add({to:val('to'),txt:val('txt'),date:today()}),'تم إرسال التنبيه.')}
 function addL(){if(!need('day','why'))return;const day=val('day'),why=val('why');
@@ -171,7 +182,8 @@ async function draw(){
   if(me.boss)await fixWeeks();
   let q=col('sessions').where('wk','==',week);if(!all)q=q.where(me.role=='tr'?'as':'sp','==',me.id);
   sess=(await list(q)).sort((a,b)=>a.when.localeCompare(b.when));
-  if(all)h+=card(`<details id="addbox"><summary><b>إضافة حصة</b></summary><label>الأخصائي<select id="sp" onchange="fillTypes()">${opts('sp')}</select></label><label>المتدرب المساعد (اختياري)<select id="as"><option value="">بدون</option>${opts('tr')}</select></label><label>نوع الجلسة<select id="stype"></select></label><label>الطفل<select id="kid">${kidList.map(k=>`<option>${esc(k)}</option>`).join('')}</select></label><label>يوم ووقت البداية (مدتها ساعة)<input id="when" type="datetime-local"></label><label>التكرار<select id="rep" onchange="$('mbox').hidden=this.value!='1'"><option value="0">استثنائي (مرة واحدة)</option><option value="1">دوري (كل أسبوع)</option></select></label><label id="mbox" hidden>لمدة<select id="months">${[...Array(12)].map((x,i)=>`<option value="${i+1}">${i+1} شهر</option>`).join('')}</select></label>${btn('إضافة الحصة','addS()')}</details>`);
+  if(all)h+=card(`<details id="addbox"><summary><b>إضافة حصة</b></summary><label>الأخصائي<select id="sp" onchange="fillTypes()">${opts('sp')}</select></label><label>المتدرب المساعد (اختياري)<select id="as"><option value="">بدون</option>${opts('tr')}</select></label><label>نوع الجلسة<select id="stype"></select></label><label>الطفل<select id="kid">${kidList.map(k=>`<option>${esc(k)}</option>`).join('')}</select></label><label>يوم ووقت البداية (مدتها ساعة)<input id="when" type="datetime-local"></label><label>التكرار<select id="rep" onchange="$('mbox').hidden=this.value!='1'"><option value="0">استثنائي (مرة واحدة)</option><option value="1">دوري (كل أسبوع)</option></select></label><label id="mbox" hidden>لمدة<select id="months">${[...Array(12)].map((x,i)=>`<option value="${i+1}">${i+1} شهر</option>`).join('')}</select></label><button id="abtn" class="p" onclick="addS()">إضافة الحصة</button></details>`);
+  if(me.boss)h+=card(`<details><summary><b>مسح سجل الجداول القديمة</b></summary><label>من (اتركه فارغاً لمسح كل ما قبل تاريخ «إلى»)<input id="pf" type="date"></label><label>إلى (شامل)<input id="pt" type="date"></label><button onclick="purge()">مسح نهائي</button></details>`);
   if(!all&&sview!='list')sview='week';
   h+=[['week','الأسبوعي'],...(all?[['day','اليوم المجمع']]:[]),['list','القائمة والملاحظات']].map(([k,n])=>`<button class="${k==sview?'p':''}" onclick="sview='${k}';week=wk(k=='day'?selDay:week);draw()">${n}</button> `.replace("k=='day'",`'${k}'=='day'`)).join('');
   if(sview=='day'){
@@ -182,7 +194,7 @@ async function draw(){
    if(all)h+=card(`<label>جدول من<select onchange="selSp=this.value;draw()">${l.map(u=>`<option value="${u.id}" ${u.id==selSp?'selected':''}>${esc(u.n)}</option>`).join('')}</select></label>`);
    if(selSp)h+=weekGrid(selSp,l.find(u=>u.id==selSp).n);
   }else{
-  const rows=sess.map(x=>`<tr><td>${day(x.when.slice(0,10))}<br>${rng(x.when)}${x.sr?'<br><small>دوري</small>':''}</td><td>${esc(x.kid)}</td><td>${esc(x.type||'')}</td><td>${esc(x.spn)}${x.asn?'<br><small>مساعد: '+esc(x.asn)+'</small>':''}</td><td>${x.sp==me.id?`<textarea id="n${x.id}">${esc(x.note)}</textarea>${btn('حفظ',`upd('sessions','${x.id}',{note:val('n${x.id}')})`)}`:esc(x.note)}${all?delBtn('sessions',x.id)+(x.sr?`<button onclick="delSeries('${x.id}')">حذف هذه وما بعدها</button>`:''):''}</td></tr>`).join('');
+  const rows=sess.map(x=>`<tr><td>${day(x.when.slice(0,10))}<br>${rng(x.when)}${x.sr?'<br><small>دوري</small>':''}</td><td>${esc(x.kid)}</td><td>${esc(x.type||'')}</td><td>${esc(x.spn)}${x.asn?'<br><small>مساعد: '+esc(x.asn)+'</small>':''}</td><td>${x.sp==me.id?`<textarea id="n${x.id}">${esc(x.note)}</textarea>${btn('حفظ',`upd('sessions','${x.id}',{note:val('n${x.id}')})`)}`:esc(x.note)}${all?`<button onclick="editSess('${x.id}')">تعديل</button>`+delBtn('sessions',x.id)+(x.sr?`<button onclick="delSeries('${x.id}')">حذف هذه وما بعدها</button>`:''):''}</td></tr>`).join('');
   h+=rows?`<div class="t"><table><tr><th>الموعد</th><th>الطفل</th><th>نوع الجلسة</th><th>الأخصائي</th><th>ملاحظة الحصة</th></tr>${rows}</table></div>`:card('لا توجد حصص في هذا الأسبوع.');
   }}
  }
@@ -234,6 +246,6 @@ async function draw(){
  if(t==8&&me.boss)h=card(`<details><summary><b>إضافة كورس</b></summary>${input('cn','اسم الكورس')}<textarea id="ci" placeholder="معلومات عن الكورس"></textarea>${input('ct','اسم المحاضر')}<label>تاريخ الكورس<input id="cd" type="date"></label>${input('cdays','المدة بالأيام','number')}${input('ch','عدد الساعات','number')}${btn('إضافة','addC()')}</details>`)
   +courses.sort((a,b)=>b.date.localeCompare(a.date)).map(c=>card(`<b>${esc(c.name)}</b>\n${esc(c.info)}\nالمحاضر: ${esc(c.teacher)}\n${esc(c.date)}، ${esc(c.days)} يوم، ${esc(c.hours)} ساعة\n<b>الحاضرون:</b>${staff.filter(u=>c.att.includes(u.id)).map(u=>`<div>${esc(u.n)} <button onclick="attend('${c.id}','${u.id}',false)">إزالة</button></div>`).join('')}<select onchange="attend('${c.id}',this.value,true)"><option value="">+ أضف حاضر</option>${Object.entries(R).map(([k,n])=>`<optgroup label="${n}">${staff.filter(u=>(u.role||'sp')==k&&!c.att.includes(u.id)).map(u=>`<option value="${u.id}">${esc(u.n)}</option>`).join('')}</optgroup>`).join('')}</select>`)).join('');
  if(t==4&&!me.boss){courses=await list(col('courses').where('att','array-contains',me.id));const v=(await col('cv').doc(me.id).get()).data()||{};h+=card('<b>ملفي</b>'+CV.map(l=>v[l]?`<div>${l}: ${esc(v[l])}</div>`:'').join('')+myCourses(me.id))}
- if(t==tab&&me){$('view').innerHTML=h;if($('stype')){if(pre){$('sp').value=pre.sp;$('when').value=pre.when;$('addbox').open=true}fillTypes();if(pre){pre=null;$('addbox').scrollIntoView()}}}
+ if(t==tab&&me){$('view').innerHTML=h;if($('stype')){if(pre){$('sp').value=pre.sp;$('when').value=pre.when;$('addbox').open=true}fillTypes();orig=pre?.orig||null;if(orig){$('stype').value=orig.type||'';$('kid').value=orig.kid;$('as').value=orig.as||'';$('rep').parentNode.hidden=true;$('abtn').textContent='حفظ التعديل';$('addbox').querySelector('summary').textContent='تعديل الجلسة'}if(pre){pre=null;$('addbox').scrollIntoView()}}}
 }
 </script></body></html>
